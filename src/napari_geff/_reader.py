@@ -23,6 +23,23 @@ from geff import GeffMetadata
 
 from napari_geff.utils import get_display_axes, get_tracklets_nx
 
+# Maps geff property dtypes to nullable pandas dtypes. `bytes` has no pandas
+# equivalent, so those columns are left as they are.
+GEFF_TO_PANDAS_DTYPE = {
+    "bool": "boolean",
+    "int8": "Int8",
+    "int16": "Int16",
+    "int32": "Int32",
+    "int64": "Int64",
+    "uint8": "UInt8",
+    "uint16": "UInt16",
+    "uint32": "UInt32",
+    "uint64": "UInt64",
+    "float32": "Float32",
+    "float64": "Float64",
+    "str": "string",
+}
+
 
 def get_geff_reader(path: Union[str, list[str]]) -> Callable | None:
     """Returns reader function if path is a valid geff file, otherwise None.
@@ -182,26 +199,15 @@ def reader_function(
         "geff_metadata": geff_metadata,
     }
 
-    zarrgeff = zarr.open(path, mode="r")
-    np_to_pd_dtype = {
-        np.dtype(np.int8): pd.Int8Dtype(),
-        np.dtype(np.int16): pd.Int16Dtype(),
-        np.dtype(np.int32): pd.Int32Dtype(),
-        np.dtype(np.int64): pd.Int64Dtype(),
-        np.dtype(np.uint8): pd.UInt8Dtype(),
-        np.dtype(np.uint16): pd.UInt16Dtype(),
-        np.dtype(np.uint32): pd.UInt32Dtype(),
-        np.dtype(np.uint64): pd.UInt64Dtype(),
-        np.dtype(np.float32): pd.Float32Dtype(),
-        np.dtype(np.float64): pd.Float64Dtype(),
-        np.dtype(np.bool): pd.BooleanDtype(),
-    }
-    for prop in zarrgeff["nodes"]["props"]:
-        dtype = zarrgeff["nodes"]["props"][prop]["values"].dtype
+    # cast features to the dtypes declared in the geff metadata
+    for name, prop in geff_metadata.node_props_metadata.items():
+        pd_dtype = GEFF_TO_PANDAS_DTYPE.get(prop.dtype)
+        # varlength props hold an array per node, and a prop missing
+        # on every node has no column
+        if pd_dtype is None or prop.varlength or name not in node_data_df:
+            continue
         with contextlib.suppress(ValueError, TypeError):
-            node_data_df[prop] = node_data_df[prop].astype(
-                np_to_pd_dtype[dtype]
-            )
+            node_data_df[name] = node_data_df[name].astype(pd_dtype)
 
     layers += [
         (

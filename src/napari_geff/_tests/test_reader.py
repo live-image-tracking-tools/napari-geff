@@ -1,12 +1,16 @@
 from types import SimpleNamespace
 
+import geff
 import napari
+import networkx as nx
 import numpy as np
 import pandas as pd
 import zarr
 from geff_spec import Axis, DisplayHint
+from geff_spec._valid_values import VALID_DTYPES
 
 from napari_geff._reader import (
+    GEFF_TO_PANDAS_DTYPE,
     get_display_axes,
     get_geff_reader,
     reader_function,
@@ -147,6 +151,35 @@ def test_reader_loads_attrs(path_w_expected_graph_props):
     edge_meta = layer_tuples[0][1]["metadata"]["edge_properties"]
     assert all((True for _, item in edge_meta.items() if "score" in item))
     assert all((True for _, item in edge_meta.items() if "color" in item))
+
+
+def test_reader_loads_string_prop(tmp_path):
+    """Test that string node properties are loaded with the pandas string dtype"""
+    graph = nx.DiGraph()
+    graph.add_node(1, t=0, y=1.0, x=1.0, label="mother")
+    graph.add_node(2, t=1, y=2.0, x=2.0, label="daughter")
+    graph.add_node(3, t=2, y=3.0, x=3.0)  # missing label
+    graph.add_edges_from([(1, 2), (2, 3)])
+    path = tmp_path / "string_prop.geff"
+    geff.write(
+        graph,
+        path,
+        axis_names=["t", "y", "x"],
+        axis_types=["time", "space", "space"],
+    )
+
+    layer_tuples = reader_function(str(path))
+    features = layer_tuples[0][1]["features"].set_index("node_id")
+
+    assert features["label"].dtype == "string"
+    assert features.loc[1, "label"] == "mother"
+    assert features.loc[2, "label"] == "daughter"
+    assert pd.isna(features.loc[3, "label"])
+
+
+def test_all_geff_dtypes_handled():
+    """Test that every dtype in the geff spec, except bytes, is mapped"""
+    assert set(VALID_DTYPES) - set(GEFF_TO_PANDAS_DTYPE) == {"bytes"}
 
 
 def test_display_axes_no_hints_all_provided():
